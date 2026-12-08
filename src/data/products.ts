@@ -52,7 +52,7 @@ export const products: Product[] = [
     name: "MT-2",
     description:
       "Synthetic cyclic peptide melanotan II (PubChem CID 92432), an N-acetyl cyclic (2–7) lactam. Supplied as a lyophilized powder in a single vial. Purity ≥99% (HPLC).",
-    price: 24,
+    price: 15.27,
     category: "peptide",
     form: "lyophilized",
     popular: true,
@@ -69,7 +69,7 @@ export const products: Product[] = [
     name: "MT-2",
     description:
       "Synthetic cyclic peptide melanotan II (PubChem CID 92432), an N-acetyl cyclic (2–7) lactam. Supplied as a lyophilized powder in a single vial. Purity ≥99% (HPLC).",
-    price: 15.27,
+    price: 24,
     category: "peptide",
     form: "lyophilized",
     dose: "10MG",
