@@ -1,8 +1,10 @@
 import type { MetadataRoute } from "next";
+import { catalogSectionHrefs } from "@/data/site-sections";
 import { getSiteUrl } from "@/lib/site";
 
 const staticPaths = [
   "/",
+  ...catalogSectionHrefs,
   "/about",
   "/research-use",
   "/research",
@@ -27,6 +29,6 @@ export default function sitemap(): MetadataRoute.Sitemap {
     url: path === "/" ? siteUrl : `${siteUrl}${path}`,
     lastModified,
     changeFrequency: path === "/" ? "weekly" as const : "monthly" as const,
-    priority: path === "/" ? 1 : 0.6,
+    priority: path === "/" ? 1 : path.startsWith("/store") ? 0.8 : 0.6,
   }));
 }

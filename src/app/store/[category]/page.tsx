@@ -1,29 +1,37 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { JsonLd } from "@/components/JsonLd";
-import { StoreCatalog } from "@/components/StoreCatalog";
-import { getStoreCategory, storeCategories } from "@/data/categories";
-import { gatedMetadata, getSiteUrl } from "@/lib/site";
+import { PublicCatalog } from "@/components/PublicCatalog";
+import { getStoreCategory } from "@/data/categories";
+import { siteSection, type SiteSectionHref } from "@/data/site-sections";
+import { getSession } from "@/lib/auth/session";
+import { gatedMetadata, pageMetadata } from "@/lib/site";
 
 export const dynamic = "force-dynamic";
 
-export function generateStaticParams() {
-  return storeCategories.map((category) => ({ category: category.slug }));
+function sectionHref(slug: string) {
+  const href = `/store/${slug}`;
+  const section = siteSection(href);
+  return section ? (href as SiteSectionHref) : undefined;
 }
 
 export async function generateMetadata({
   params,
+  searchParams,
 }: {
   params: Promise<{ category: string }>;
+  searchParams: Promise<{ q?: string }>;
 }): Promise<Metadata> {
   const { category: slug } = await params;
-  const category = getStoreCategory(slug);
-  if (!category) return { title: "Category not found", robots: { index: false, follow: false } };
-  return gatedMetadata({
-    title: category.title,
-    description: category.description,
-    path: `/store/${category.slug}`,
-  });
+  const href = sectionHref(slug);
+  if (!href) return { title: "Category not found", robots: { index: false, follow: false } };
+
+  const section = siteSection(href)!;
+  const session = await getSession();
+  const { q } = await searchParams;
+  const input = { title: section.title, description: section.description, path: href };
+  if (session) return gatedMetadata(input);
+  if ((q ?? "").trim()) return { ...pageMetadata(input), robots: { index: false, follow: true } };
+  return pageMetadata(input);
 }
 
 export default async function StoreCategoryPage({
@@ -34,30 +42,14 @@ export default async function StoreCategoryPage({
   searchParams: Promise<{ q?: string }>;
 }) {
   const { category: slug } = await params;
+  const href = sectionHref(slug);
   const category = getStoreCategory(slug);
-  if (!category) notFound();
-  const { q } = await searchParams;
-  const siteUrl = getSiteUrl();
+  if (!href || !category) notFound();
 
-  return (
-    <>
-      <JsonLd
-        data={{
-          "@context": "https://schema.org",
-          "@type": "BreadcrumbList",
-          itemListElement: [
-            { "@type": "ListItem", position: 1, name: "Home", item: siteUrl },
-            { "@type": "ListItem", position: 2, name: "Products", item: `${siteUrl}/store` },
-            {
-              "@type": "ListItem",
-              position: 3,
-              name: category.label,
-              item: `${siteUrl}/store/${category.slug}`,
-            },
-          ],
-        }}
-      />
-      <StoreCatalog category={category.id} query={(q ?? "").trim()} />
-    </>
-  );
+  const session = await getSession();
+  if (!session) return <PublicCatalog href={href} />;
+
+  const { q } = await searchParams;
+  const { StoreCatalog } = await import("@/components/StoreCatalog");
+  return <StoreCatalog category={category.id} query={(q ?? "").trim()} />;
 }

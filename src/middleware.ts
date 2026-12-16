@@ -24,8 +24,6 @@ function productionHosts() {
 
 function isProtectedPath(pathname: string) {
   return (
-    pathname === "/store" ||
-    pathname.startsWith("/store/") ||
     pathname === "/products" ||
     pathname.startsWith("/products/") ||
     pathname === "/cart" ||
@@ -43,12 +41,53 @@ function isProtectedPath(pathname: string) {
   );
 }
 
+function isCatalogPath(pathname: string) {
+  return pathname === "/store" || pathname.startsWith("/store/");
+}
+
+/** One hop to https://ovoralabs.com. Skips preview hosts and local dev. */
+function canonicalRedirect(request: NextRequest) {
+  const host = requestHost(request);
+  const forwarded = request.headers.get("x-forwarded-proto") ?? "";
+  const proto = (forwarded.split(",")[0] || request.nextUrl.protocol.replace(":", "")).trim().toLowerCase();
+  const apex = "ovoralabs.com";
+  const needsHost = host === `www.${apex}`;
+  const needsHttps = proto === "http" && (host === apex || host === `www.${apex}`);
+  if (!needsHost && !needsHttps) return null;
+
+  const url = request.nextUrl.clone();
+  url.protocol = "https:";
+  url.hostname = apex;
+  url.port = "";
+  return NextResponse.redirect(url, 301);
+}
+
+async function catalogResponse(request: NextRequest, preview: boolean) {
+  const session = await readSessionToken(request.cookies.get(SESSION_COOKIE)?.value);
+  const response = NextResponse.next();
+  // Signed-in HTML lists compounds and prices. Never let a shared cache store it.
+  response.headers.set("Cache-Control", "private, no-store, max-age=0, must-revalidate");
+  response.headers.set("CDN-Cache-Control", "no-store");
+  response.headers.set("Vercel-CDN-Cache-Control", "no-store");
+  response.headers.set("Vary", "Cookie");
+  const query = request.nextUrl.searchParams.get("q")?.trim();
+  if (preview || session) {
+    response.headers.set("X-Robots-Tag", "noindex, nofollow");
+  } else if (query) {
+    response.headers.set("X-Robots-Tag", "noindex, follow");
+  }
+  return response;
+}
+
 function applyPreviewHeader(response: NextResponse, preview: boolean) {
   if (preview) response.headers.set("X-Robots-Tag", "noindex, nofollow");
   return response;
 }
 
 export async function middleware(request: NextRequest) {
+  const toApex = canonicalRedirect(request);
+  if (toApex) return toApex;
+
   const { pathname } = request.nextUrl;
   const preview = Boolean(requestHost(request) && !productionHosts().has(requestHost(request)));
 
@@ -62,6 +101,20 @@ export async function middleware(request: NextRequest) {
     url.pathname = splitAt === -1 ? legacyTarget : legacyTarget.slice(0, splitAt);
     url.search = splitAt === -1 ? "" : legacyTarget.slice(splitAt);
     return applyPreviewHeader(NextResponse.redirect(url, 308), preview);
+  }
+
+  const categoryTarget = legacyCategoryRedirect(pathname);
+  if (categoryTarget) {
+    const url = request.nextUrl.clone();
+    url.pathname = categoryTarget;
+    url.search = "";
+    return applyPreviewHeader(NextResponse.redirect(url, 301), preview);
+  }
+
+  // Logged-out visitors get a public overview with no compounds and no prices.
+  // Signed-in HTML is private and noindex so a shared cache cannot leak it.
+  if (isCatalogPath(pathname)) {
+    return catalogResponse(request, preview);
   }
 
   if (isProtectedPath(pathname)) {
@@ -81,9 +134,8 @@ export async function middleware(request: NextRequest) {
       return applyPreviewHeader(NextResponse.redirect(url), preview);
     }
 
-    const categoryTarget = legacyCategoryRedirect(pathname);
     const withheldTarget = withheldProductRedirect(pathname);
-    const target = categoryTarget ?? withheldTarget ?? null;
+    const target = withheldTarget ?? null;
     if (target) {
       const url = request.nextUrl.clone();
       const splitAt = target.indexOf("?");
@@ -112,8 +164,6 @@ export async function middleware(request: NextRequest) {
   }
 
   if (
-    pathname === "/store" ||
-    pathname.startsWith("/store/") ||
     pathname.startsWith("/products/") ||
     pathname === "/cart" ||
     pathname === "/checkout" ||

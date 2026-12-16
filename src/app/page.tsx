@@ -8,6 +8,7 @@ import { JsonLd } from "@/components/JsonLd";
 import { TopSellers } from "@/components/TopSellers";
 import { getSession } from "@/lib/auth/session";
 import { QUALIFIED_RESEARCHER_STATEMENT } from "@/lib/compliance";
+import { siteSections } from "@/data/site-sections";
 import { getSiteUrl, pageMetadata, rootDescription, rootTitle, siteName, supportEmail } from "@/lib/site";
 
 // Session-specific HTML. A static homepage could be cached and later served
@@ -43,7 +44,7 @@ const features = [
 const questions: Array<[string, string]> = [
   [
     "Who can view the catalog?",
-    "Create a researcher account and sign in. The catalog and checkout are shown only after sign-in. Products are sold only to qualified researchers and licensed laboratories.",
+    "The catalog overview is public. Compound listings and checkout are shown only after you sign in. Products are sold only to qualified researchers and licensed laboratories.",
   ],
   [
     "Are your products for human use?",
@@ -77,6 +78,7 @@ export default async function HomePage() {
               url: siteUrl,
               logo: `${siteUrl}/apple-icon.png?v=2`,
               email: supportEmail,
+              areaServed: "United States",
               contactPoint: {
                 "@type": "ContactPoint",
                 contactType: "customer support",
@@ -91,6 +93,11 @@ export default async function HomePage() {
               url: siteUrl,
               publisher: { "@type": "Organization", name: siteName },
             },
+            ...siteSections.map((section) => ({
+              "@type": "SiteNavigationElement",
+              name: section.title,
+              url: `${siteUrl}${section.href}`,
+            })),
           ],
         }}
       />
@@ -144,6 +151,27 @@ export default async function HomePage() {
       </section>
 
       {signedIn ? <TopSellers /> : null}
+
+      <section className="border-t border-line py-14 lg:py-16">
+        <div className="content-container">
+          <p className="index-label">On this site</p>
+          <h2 className="mt-3 max-w-xl font-display text-3xl font-semibold tracking-tight text-ink lg:text-4xl">
+            Catalog, quality, and contact
+          </h2>
+          <nav className="mt-8" aria-label="Main sections">
+            <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {siteSections.map((section) => (
+                <li key={section.href} className="rounded-2xl border border-line p-5">
+                  <Link href={section.href} className="font-display text-xl font-semibold text-ink hover:text-accent">
+                    {section.title}
+                  </Link>
+                  <p className="mt-2 text-sm leading-relaxed text-ink-soft">{section.description}</p>
+                </li>
+              ))}
+            </ul>
+          </nav>
+        </div>
+      </section>
 
       <section className="relative border-t border-transparent py-8">
         <div className="content-container">

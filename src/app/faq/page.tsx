@@ -5,14 +5,15 @@ import { pageMetadata } from "@/lib/site";
 
 export const metadata: Metadata = pageMetadata({
   title: "FAQ",
-  description: "Frequently asked questions about Ovora Labs research peptides.",
+  description:
+    "Answers about Ovora Labs research peptides: catalog access, the research-use-only policy, purity, certificates of analysis, and shipping.",
   path: "/faq",
 });
 
 const faqs: { q: string; a: string; schemaAnswer?: string }[] = [
   {
     q: "Who can view the catalog?",
-    a: "Create a researcher account and sign in. The catalog and checkout are shown only after sign-in. Products are sold only to qualified researchers and licensed laboratories.",
+    a: "The catalog overview is public. Compound listings and checkout are shown only after you sign in. Products are sold only to qualified researchers and licensed laboratories.",
   },
   {
     q: "Are your products for human use?",
