@@ -1,17 +1,38 @@
 import type { Metadata } from "next";
 import { ContactForm } from "@/components/ContactForm";
+import { JsonLd } from "@/components/JsonLd";
 import { PageHero } from "@/components/PageBits";
-import { pageMetadata, supportEmail } from "@/lib/site";
+import { getSiteUrl, pageMetadata, siteName, supportEmail } from "@/lib/site";
 
 export const metadata: Metadata = pageMetadata({
   title: "Contact Us",
-  description: "Contact Ovora Labs support for research peptide inquiries.",
+  description:
+    "Contact Ovora Labs in the United States at support@ovoralabs.com for questions about research materials, certificates of analysis, and shipping.",
   path: "/contact",
 });
 
 export default function ContactPage() {
+  const siteUrl = getSiteUrl();
+
   return (
     <section className="py-12 lg:py-16 bg-canvas min-h-[50vh]">
+      <JsonLd
+        data={{
+          "@context": "https://schema.org",
+          "@type": "ContactPage",
+          name: "Contact Ovora Labs",
+          url: `${siteUrl}/contact`,
+          description:
+            "Contact Ovora Labs in the United States at support@ovoralabs.com. Research use only.",
+          mainEntity: {
+            "@type": "Organization",
+            name: siteName,
+            url: siteUrl,
+            email: supportEmail,
+            areaServed: "United States",
+          },
+        }}
+      />
       <div className="content-container">
         <PageHero
           title="Contact Us"
