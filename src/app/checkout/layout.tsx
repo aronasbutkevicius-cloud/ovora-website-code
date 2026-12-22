@@ -5,7 +5,7 @@ export const metadata: Metadata = {
   ...pageMetadata({
     title: "Checkout",
     description:
-      "Enter shipping details for an Ovora Labs order. Payment processing is not connected yet.",
+      "Enter shipping details for an Ovora Labs order and continue to hosted checkout.",
     path: "/checkout",
   }),
   robots: { index: false, follow: false },

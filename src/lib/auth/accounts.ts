@@ -31,6 +31,26 @@ export type OrderLine = {
   unitCents: number;
 };
 
+export type OrderStatus =
+  | "payment_pending"
+  | "confirming"
+  | "partially_paid"
+  | "paid"
+  | "payment_failed"
+  | "cancelled"
+  | "refunding"
+  | "refunded"
+  | "refund_failed";
+
+export type OrderShipping = {
+  email: string;
+  fullName: string;
+  address1: string;
+  city: string;
+  stateRegion: string;
+  postal: string;
+};
+
 export type StoredOrder = {
   id: string;
   userId: string;
@@ -40,8 +60,13 @@ export type StoredOrder = {
   shippingCents: number;
   totalCents: number;
   researchPurpose: string;
-  status: "payment_pending";
+  status: OrderStatus;
   createdAt: string;
+  shipping: OrderShipping | null;
+  pawInvoiceId: string | null;
+  pawPaymentUrl: string | null;
+  pawStatus: string | null;
+  paidAt: string | null;
 };
 
 export type StoredRedemption = {
@@ -70,7 +95,7 @@ async function readFileDb(): Promise<Database> {
     const parsed = JSON.parse(raw) as Database;
     return {
       users: parsed.users ?? [],
-      orders: parsed.orders ?? [],
+      orders: (parsed.orders ?? []).map(normalizeOrder),
       redemptions: parsed.redemptions ?? [],
     };
   } catch {
@@ -125,9 +150,20 @@ function ensureSchema() {
         total_cents INTEGER NOT NULL,
         research_purpose TEXT NOT NULL,
         status TEXT NOT NULL,
-        created_at TIMESTAMPTZ NOT NULL
+        created_at TIMESTAMPTZ NOT NULL,
+        shipping_json TEXT,
+        paw_invoice_id TEXT,
+        paw_payment_url TEXT,
+        paw_status TEXT,
+        paid_at TIMESTAMPTZ
       )
     `;
+    await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS shipping_json TEXT`;
+    await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS paw_invoice_id TEXT`;
+    await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS paw_payment_url TEXT`;
+    await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS paw_status TEXT`;
+    await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS paid_at TIMESTAMPTZ`;
+    await sql`CREATE INDEX IF NOT EXISTS orders_paw_invoice_id_idx ON orders (paw_invoice_id)`;
     await sql`
       CREATE TABLE IF NOT EXISTS discount_redemptions (
         id TEXT PRIMARY KEY,
@@ -178,6 +214,109 @@ type UserRow = {
 function iso(value: string | Date | null): string | null {
   if (!value) return null;
   return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
+}
+
+const ORDER_STATUSES: ReadonlySet<string> = new Set([
+  "payment_pending",
+  "confirming",
+  "partially_paid",
+  "paid",
+  "payment_failed",
+  "cancelled",
+  "refunding",
+  "refunded",
+  "refund_failed",
+]);
+
+function asOrderStatus(value: unknown): OrderStatus {
+  return typeof value === "string" && ORDER_STATUSES.has(value)
+    ? (value as OrderStatus)
+    : "payment_pending";
+}
+
+function parseShipping(value: unknown): OrderShipping | null {
+  let parsed = value;
+  if (typeof value === "string") {
+    if (!value) return null;
+    try {
+      parsed = JSON.parse(value);
+    } catch {
+      return null;
+    }
+  }
+  if (!parsed || typeof parsed !== "object") return null;
+  const row = parsed as Record<string, unknown>;
+  const email = typeof row.email === "string" ? row.email : "";
+  const fullName = typeof row.fullName === "string" ? row.fullName : "";
+  const address1 = typeof row.address1 === "string" ? row.address1 : "";
+  const city = typeof row.city === "string" ? row.city : "";
+  const stateRegion = typeof row.stateRegion === "string" ? row.stateRegion : "";
+  const postal = typeof row.postal === "string" ? row.postal : "";
+  if (!email || !fullName || !address1 || !city || !stateRegion || !postal) return null;
+  return { email, fullName, address1, city, stateRegion, postal };
+}
+
+function normalizeOrder(order: StoredOrder): StoredOrder {
+  return {
+    ...order,
+    status: asOrderStatus(order.status),
+    shipping: parseShipping(order.shipping),
+    pawInvoiceId: order.pawInvoiceId ?? null,
+    pawPaymentUrl: order.pawPaymentUrl ?? null,
+    pawStatus: order.pawStatus ?? null,
+    paidAt: order.paidAt ?? null,
+  };
+}
+
+type OrderRow = {
+  id: string;
+  user_id: string;
+  items_json: string;
+  subtotal_cents: number;
+  discount_cents: number;
+  shipping_cents: number;
+  total_cents: number;
+  research_purpose: string;
+  status: string;
+  created_at: string | Date;
+  shipping_json?: string | null;
+  paw_invoice_id?: string | null;
+  paw_payment_url?: string | null;
+  paw_status?: string | null;
+  paid_at?: string | Date | null;
+};
+
+function parseOrderItems(value: unknown): OrderLine[] {
+  let parsed = value;
+  if (typeof value === "string") {
+    try {
+      parsed = JSON.parse(value);
+    } catch {
+      return [];
+    }
+  }
+  if (!Array.isArray(parsed)) return [];
+  return parsed.filter((line): line is OrderLine => Boolean(line) && typeof line === "object");
+}
+
+function rowToOrder(row: OrderRow): StoredOrder {
+  return {
+    id: row.id,
+    userId: row.user_id,
+    items: parseOrderItems(row.items_json),
+    subtotalCents: row.subtotal_cents,
+    discountCents: row.discount_cents,
+    shippingCents: row.shipping_cents,
+    totalCents: row.total_cents,
+    researchPurpose: row.research_purpose,
+    status: asOrderStatus(row.status),
+    createdAt: iso(row.created_at) ?? new Date(0).toISOString(),
+    shipping: parseShipping(row.shipping_json),
+    pawInvoiceId: row.paw_invoice_id ?? null,
+    pawPaymentUrl: row.paw_payment_url ?? null,
+    pawStatus: row.paw_status ?? null,
+    paidAt: iso(row.paid_at ?? null),
+  };
 }
 
 function rowToUser(row: UserRow): StoredUser {
@@ -407,6 +546,7 @@ export async function placeOrder(input: {
   totalCents: number;
   researchPurpose: string;
   applyDiscount: boolean;
+  shipping?: OrderShipping | null;
 }): Promise<StoredOrder> {
   const order: StoredOrder = {
     id: crypto.randomUUID(),
@@ -421,6 +561,11 @@ export async function placeOrder(input: {
     researchPurpose: input.researchPurpose,
     status: "payment_pending",
     createdAt: new Date().toISOString(),
+    shipping: input.shipping ?? null,
+    pawInvoiceId: null,
+    pawPaymentUrl: null,
+    pawStatus: null,
+    paidAt: null,
   };
 
   const user = await findUserById(input.userId);
@@ -472,11 +617,14 @@ export async function placeOrder(input: {
       sql`
         INSERT INTO orders (
           id, user_id, items_json, subtotal_cents, discount_cents, shipping_cents,
-          total_cents, research_purpose, status, created_at
+          total_cents, research_purpose, status, created_at, shipping_json,
+          paw_invoice_id, paw_payment_url, paw_status, paid_at
         ) VALUES (
           ${order.id}, ${order.userId}, ${JSON.stringify(order.items)},
           ${order.subtotalCents}, ${order.discountCents}, ${order.shippingCents},
-          ${order.totalCents}, ${order.researchPurpose}, ${order.status}, ${order.createdAt}
+          ${order.totalCents}, ${order.researchPurpose}, ${order.status}, ${order.createdAt},
+          ${order.shipping ? JSON.stringify(order.shipping) : null},
+          ${order.pawInvoiceId}, ${order.pawPaymentUrl}, ${order.pawStatus}, ${order.paidAt}
         )
       `,
       sql`
@@ -493,6 +641,69 @@ export async function placeOrder(input: {
   }
 }
 
+export async function findOrderById(id: string): Promise<StoredOrder | null> {
+  if (!id) return null;
+  if (accountStoreMode() === "file") {
+    const db = await readFileDb();
+    return db.orders.find((order) => order.id === id) ?? null;
+  }
+  if (accountStoreMode() === "disabled") return null;
+  await ensureSchema();
+  const sql = sqlClient();
+  const rows = await sql`SELECT * FROM orders WHERE id = ${id} LIMIT 1`;
+  const row = rows[0] as OrderRow | undefined;
+  return row ? rowToOrder(row) : null;
+}
+
+export async function findOrderByPawInvoiceId(invoiceId: string): Promise<StoredOrder | null> {
+  if (!invoiceId) return null;
+  if (accountStoreMode() === "file") {
+    const db = await readFileDb();
+    return db.orders.find((order) => order.pawInvoiceId === invoiceId) ?? null;
+  }
+  if (accountStoreMode() === "disabled") return null;
+  await ensureSchema();
+  const sql = sqlClient();
+  const rows = await sql`SELECT * FROM orders WHERE paw_invoice_id = ${invoiceId} LIMIT 1`;
+  const row = rows[0] as OrderRow | undefined;
+  return row ? rowToOrder(row) : null;
+}
+
+export async function applyOrderPaymentUpdate(input: {
+  orderId: string;
+  status: OrderStatus;
+  pawInvoiceId: string | null;
+  pawPaymentUrl: string | null;
+  pawStatus: string | null;
+  paidAt: string | null;
+}): Promise<StoredOrder | null> {
+  if (accountStoreMode() === "file") {
+    const db = await readFileDb();
+    const order = db.orders.find((entry) => entry.id === input.orderId);
+    if (!order) return null;
+    order.status = input.status;
+    order.pawInvoiceId = input.pawInvoiceId;
+    order.pawPaymentUrl = input.pawPaymentUrl;
+    order.pawStatus = input.pawStatus;
+    order.paidAt = input.paidAt;
+    await writeFileDb(db);
+    return order;
+  }
+  if (accountStoreMode() === "disabled") return null;
+  await ensureSchema();
+  const sql = sqlClient();
+  await sql`
+    UPDATE orders
+    SET status = ${input.status},
+        paw_invoice_id = ${input.pawInvoiceId},
+        paw_payment_url = ${input.pawPaymentUrl},
+        paw_status = ${input.pawStatus},
+        paid_at = ${input.paidAt}
+    WHERE id = ${input.orderId}
+  `;
+  return findOrderById(input.orderId);
+}
+
 async function insertOrder(
   sql: ReturnType<typeof sqlClient>,
   order: StoredOrder,
@@ -500,11 +711,14 @@ async function insertOrder(
   await sql`
     INSERT INTO orders (
       id, user_id, items_json, subtotal_cents, discount_cents, shipping_cents,
-      total_cents, research_purpose, status, created_at
+      total_cents, research_purpose, status, created_at, shipping_json,
+      paw_invoice_id, paw_payment_url, paw_status, paid_at
     ) VALUES (
       ${order.id}, ${order.userId}, ${JSON.stringify(order.items)},
       ${order.subtotalCents}, ${order.discountCents}, ${order.shippingCents},
-      ${order.totalCents}, ${order.researchPurpose}, ${order.status}, ${order.createdAt}
+      ${order.totalCents}, ${order.researchPurpose}, ${order.status}, ${order.createdAt},
+      ${order.shipping ? JSON.stringify(order.shipping) : null},
+      ${order.pawInvoiceId}, ${order.pawPaymentUrl}, ${order.pawStatus}, ${order.paidAt}
     )
   `;
 }
@@ -545,13 +759,16 @@ export async function listSoldVariantQuantities(): Promise<Map<string, number> |
       const db = await readFileDb();
       const totals = new Map<string, number>();
       for (const order of db.orders) {
+        if (order.status !== "paid") continue;
         for (const line of order.items) addSoldUnits(totals, line);
       }
       return totals;
     }
 
     const sql = sqlClient();
-    const rows = (await sql`SELECT items_json FROM orders`) as Array<{ items_json?: unknown }>;
+    const rows = (await sql`SELECT items_json FROM orders WHERE status = 'paid'`) as Array<{
+      items_json?: unknown;
+    }>;
     const totals = new Map<string, number>();
     for (const row of rows) {
       for (const line of orderLinesFromJson(row.items_json)) addSoldUnits(totals, line);

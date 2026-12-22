@@ -24,7 +24,7 @@ Open [http://localhost:3000](http://localhost:3000).
 
 Hosting and Namecheap DNS steps are in [DEPLOY.md](DEPLOY.md). The simplest host for this app is Vercel.
 
-Before a public launch, replace every on-page note that starts with **Owner placeholder**. Those are unfinished business details (payment, legal entity, COA files, email signup, and similar). Do not invent them in code.
+Checkout uses PawPayments hosted invoices. Set `PAWPAYMENTS_API_KEY` and point the PawPayments callback URL at `/api/webhooks/pawpayments`. Before a public launch, replace every on-page note that starts with **Owner placeholder**. Those are unfinished business details (legal entity, COA files, email signup, and similar). Do not invent them in code.
 
 ## Tidio Lyro setup
 
