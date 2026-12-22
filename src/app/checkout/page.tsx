@@ -11,17 +11,16 @@ import { SmsOptInForm } from "@/components/SmsOptInForm";
 import { useServerQuote } from "@/components/useServerQuote";
 import { RESEARCH_PURPOSES } from "@/lib/compliance";
 import { formatCents } from "@/lib/money";
-import { supportEmail } from "@/lib/site";
-
-type CheckoutState = "form" | "unpaid";
 
 type PlacedOrder = {
   orderId: string;
+  status?: string;
   subtotalCents: number;
   discountCents: number;
   shippingCents: number;
   totalCents: number;
   discountApplied: boolean;
+  paymentUrl?: string | null;
 };
 
 export default function CheckoutPage() {
@@ -30,10 +29,9 @@ export default function CheckoutPage() {
     items.map((item) => ({ variantSlug: item.variantSlug, quantity: item.quantity })),
     ready && items.length > 0,
   );
-  const [state, setState] = useState<CheckoutState>("form");
-  const [placed, setPlaced] = useState<PlacedOrder | null>(null);
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
+  const [retryOrderId, setRetryOrderId] = useState("");
 
   const [form, setForm] = useState({
     email: "",
@@ -81,15 +79,45 @@ export default function CheckoutPage() {
       });
       const data = (await response.json()) as PlacedOrder & { error?: string };
       if (!response.ok) {
-        setError(data.error || "The summary could not be saved.");
+        if (data.orderId) setRetryOrderId(data.orderId);
+        setError(data.error || "Checkout could not be started.");
         setPending(false);
         return;
       }
-      setPlaced(data);
-      setState("unpaid");
+      if (data.paymentUrl) {
+        window.location.href = data.paymentUrl;
+        return;
+      }
+      setError("The payment provider did not return a checkout URL. Nothing was charged.");
       setPending(false);
     } catch {
-      setError("The summary could not be saved. Nothing was charged.");
+      setError("Checkout could not be started. Nothing was charged.");
+      setPending(false);
+    }
+  }
+
+  async function retryPayment() {
+    if (!retryOrderId) return;
+    setPending(true);
+    setError("");
+    try {
+      const response = await fetch(`/api/orders/${encodeURIComponent(retryOrderId)}/pay`, {
+        method: "POST",
+      });
+      const data = (await response.json()) as PlacedOrder & { error?: string };
+      if (!response.ok) {
+        setError(data.error || "Payment could not be restarted.");
+        setPending(false);
+        return;
+      }
+      if (data.paymentUrl) {
+        window.location.href = data.paymentUrl;
+        return;
+      }
+      setError("The payment provider did not return a checkout URL.");
+      setPending(false);
+    } catch {
+      setError("Payment could not be restarted. Nothing was charged.");
       setPending(false);
     }
   }
@@ -99,81 +127,6 @@ export default function CheckoutPage() {
       <section className="py-16 bg-canvas min-h-[50vh]">
         <div className="content-container">
           <p className="text-muted">Loading checkout…</p>
-        </div>
-      </section>
-    );
-  }
-
-  if (state === "unpaid") {
-    const summary = [
-      `Name: ${form.fullName}`,
-      `Email: ${form.email}`,
-      form.phone ? `Phone: ${form.phone}` : "",
-      form.company ? `Company: ${form.company}` : "",
-      `Address: ${form.address1}${form.address2 ? `, ${form.address2}` : ""}`,
-      `${form.city}, ${form.stateRegion} ${form.postal}`,
-      form.country,
-      "",
-      ...items.map((item) => {
-        const line = quote?.lines.find((entry) => entry.variantSlug === item.variantSlug);
-        return `${item.name} ${item.dose} x${item.quantity} — ${formatCents(line?.lineCents ?? 0)}`;
-      }),
-      "",
-      form.researchPurpose ? `Research purpose: ${form.researchPurpose}` : "",
-      placed
-        ? `First-order discount: ${placed.discountCents > 0 ? `-${formatCents(placed.discountCents)}` : "not applied"}`
-        : "",
-      `Shipping (US): ${placed && placed.shippingCents === 0 ? "Free" : formatCents(placed?.shippingCents ?? 0)}`,
-      `Estimated total: ${formatCents(placed?.totalCents ?? 0)}`,
-      placed ? `Reference: ${placed.orderId}` : "",
-      "",
-      "Payment was not collected.",
-    ]
-      .filter(Boolean)
-      .join("\n");
-    const mailto = `mailto:${supportEmail}?subject=${encodeURIComponent("Checkout inquiry")}&body=${encodeURIComponent(summary)}`;
-
-    return (
-      <section className="py-12 lg:py-16 bg-canvas min-h-[60vh]">
-        <div className="content-container max-w-2xl">
-          <div className="rounded-2xl border border-line glass-panel p-8">
-            <p className="text-xs uppercase tracking-[0.16em] text-accent font-medium mb-3">
-              Payment not connected
-            </p>
-            <h1 className="text-3xl font-semibold text-ink tracking-tight mb-3">
-              Payment was not collected
-            </h1>
-            <p className="text-ink-soft leading-relaxed mb-6">
-              Nothing was charged. Reference {placed?.orderId} was saved for {form.fullName} ({form.email}).
-              {placed?.discountApplied
-                ? " The 15% first-order discount was applied to this summary and cannot be used again."
-                : " The first-order discount was not applied."}
-            </p>
-            <div className="mt-6 flex flex-col sm:flex-row gap-3">
-              <a
-                href={mailto}
-                className="inline-flex items-center justify-center h-11 px-6 rounded-full bg-brand text-on-ink text-sm font-medium hover:bg-brand-hover transition-colors"
-              >
-                Email this summary
-              </a>
-              <button
-                type="button"
-                onClick={() => {
-                  setState("form");
-                  void reload();
-                }}
-                className="inline-flex items-center justify-center h-11 px-6 rounded-full border border-line text-ink text-sm font-medium hover:bg-surface-2 transition-colors"
-              >
-                Back to details
-              </button>
-              <Link
-                href="/cart"
-                className="inline-flex items-center justify-center h-11 px-6 rounded-full border border-line text-ink text-sm font-medium hover:bg-surface-2 transition-colors"
-              >
-                Return to cart
-              </Link>
-            </div>
-          </div>
         </div>
       </section>
     );
@@ -204,8 +157,7 @@ export default function CheckoutPage() {
             Checkout
           </h1>
           <p className="text-muted">
-            Enter shipping details to review the cart. Payment processing is not connected, so this
-            step cannot charge a card.
+            Enter shipping details, then continue to hosted checkout to pay by card or crypto.
           </p>
           <ResearcherNotice className="mt-3" />
         </div>
@@ -334,13 +286,25 @@ export default function CheckoutPage() {
               </p>
             )}
 
-            <button
-              type="submit"
-              disabled={pending || loading || !quote}
-              className="w-full sm:w-auto inline-flex items-center justify-center h-12 px-10 rounded-full bg-brand text-on-ink text-sm font-medium hover:bg-brand-hover transition-colors disabled:opacity-60"
-            >
-              {pending ? "Saving summary…" : "Review summary"}
-            </button>
+            <div className="flex flex-col sm:flex-row gap-3">
+              <button
+                type="submit"
+                disabled={pending || loading || !quote}
+                className="w-full sm:w-auto inline-flex items-center justify-center h-12 px-10 rounded-full bg-brand text-on-ink text-sm font-medium hover:bg-brand-hover transition-colors disabled:opacity-60"
+              >
+                {pending ? "Opening checkout…" : "Continue to payment"}
+              </button>
+              {retryOrderId && (
+                <button
+                  type="button"
+                  onClick={() => void retryPayment()}
+                  disabled={pending}
+                  className="w-full sm:w-auto inline-flex items-center justify-center h-12 px-8 rounded-full border border-line text-ink text-sm font-medium hover:bg-surface-2 transition-colors disabled:opacity-60"
+                >
+                  Retry payment
+                </button>
+              )}
+            </div>
           </div>
 
           <aside className="rounded-2xl border border-line glass-panel p-6 sticky top-24 space-y-4">
@@ -404,6 +368,10 @@ export default function CheckoutPage() {
             )}
             {quote?.discountState === "needs_opt_in" && <SmsOptInForm onSaved={reload} />}
             <AcceptedPayments />
+            <p className="text-sm text-ink-soft">
+              Payment continues on a hosted checkout page with card and crypto options. Ovora Labs
+              does not collect card numbers on this site.
+            </p>
             <Link href="/cart" className="inline-block text-sm text-accent hover:underline">
               Edit cart
             </Link>

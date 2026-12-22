@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { getDiscountState, placeOrder } from "@/lib/auth/accounts";
 import { getSession } from "@/lib/auth/session";
 import { isResearchPurpose } from "@/lib/compliance";
+import { publicOrder, startHostedCheckout } from "@/lib/payments/checkout";
+import { customerPaymentError, pawPaymentsConfigured } from "@/lib/payments/pawpayments";
 import { buildQuote, quoteLines } from "@/lib/pricing";
 
 export async function POST(request: Request) {
@@ -49,6 +51,16 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Your cart is empty." }, { status: 400 });
   }
 
+  if (!pawPaymentsConfigured()) {
+    return NextResponse.json(
+      {
+        error:
+          "Payment processing is not configured in this environment. Nothing was charged.",
+      },
+      { status: 503 },
+    );
+  }
+
   try {
     const order = await placeOrder({
       userId: session.id,
@@ -59,19 +71,35 @@ export async function POST(request: Request) {
       totalCents: quote.totalCents,
       researchPurpose,
       applyDiscount: quote.discountCents > 0,
+      shipping: {
+        email: body.email.trim(),
+        fullName: body.fullName.trim(),
+        address1: body.address1.trim(),
+        city: body.city.trim(),
+        stateRegion: body.stateRegion.trim(),
+        postal: body.postal.trim(),
+      },
     });
-    return NextResponse.json({
-      orderId: order.id,
-      status: order.status,
-      subtotalCents: order.subtotalCents,
-      discountCents: order.discountCents,
-      shippingCents: order.shippingCents,
-      totalCents: order.totalCents,
-      discountApplied: order.discountCents > 0,
-    });
+
+    try {
+      const started = await startHostedCheckout(order);
+      return NextResponse.json({
+        ...publicOrder(started.order),
+        paymentUrl: started.paymentUrl,
+      });
+    } catch (error) {
+      const failure = customerPaymentError(error);
+      return NextResponse.json(
+        {
+          error: failure.message,
+          ...publicOrder(order),
+        },
+        { status: failure.status },
+      );
+    }
   } catch {
     return NextResponse.json(
-      { error: "The order summary could not be saved. Nothing was charged." },
+      { error: "The order could not be saved. Nothing was charged." },
       { status: 503 },
     );
   }

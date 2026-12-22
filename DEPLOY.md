@@ -20,6 +20,8 @@ Vercel deploys from a Git repository.
 3. Environment variables (Production):
    - `NEXT_PUBLIC_SITE_URL` = `https://your-domain` (the Namecheap domain, `https://` included, no path and no trailing slash)
    - `NEXT_PUBLIC_TIDIO_PUBLIC_KEY` = the Tidio public key, or leave it unset to ship without the chat widget
+   - `PAWPAYMENTS_API_KEY` = the PawPayments merchant API key (`sk_sandbox_…` in sandbox, live key in production)
+   - `AUTH_SECRET` and `DATABASE_URL` as described below
 4. Deploy. Vercel gives you a `*.vercel.app` URL. Open it and click through the home page, catalog, a product, cart, and contact page before attaching the real domain.
 
 `vercel.json` sets the Next.js framework and adds basic response headers. You do not need more config for a standard deploy.
@@ -101,7 +103,7 @@ Open [http://localhost:3000](http://localhost:3000).
 
 These items are marked on the site with **Owner placeholder**, or they are claims already written into the pages. This deploy does not fill them in.
 
-- Payment provider. Checkout can save an unpaid summary for a signed-in account. It does not charge a card.
+- Payment provider. Set `PAWPAYMENTS_API_KEY` in Vercel. Checkout creates a PawPayments hosted invoice and redirects to the `payment_url` returned by PawPayments. In PawPayments Settings, set the Callback URL to `https://ovoralabs.com/api/webhooks/pawpayments`. Each invoice also sends `notify_url` to that same path. If the key is unset, checkout fails closed and nothing is charged.
 - Researcher accounts. Set `AUTH_SECRET` and `DATABASE_URL` in Vercel before relying on sign-in. Without them, catalog routes still redirect to sign-in and the pages do not crash.
 - Contact form and footer newsletter. Both open or instruct an email to `support@ovoralabs.com`. Nothing is stored.
 - Tidio public key, if you want the chat widget.
